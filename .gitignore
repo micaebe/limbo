@@ -1,0 +1,11 @@
+__pycache__/
+*.egg-info/
+.cache/
+runs/
+wandb/
+.DS_Store
+scratch/
+data/
+.venv/
+.pytest_cache/
+uv.lock

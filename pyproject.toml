@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "limbo"
+version = "0.2.0"
+description = "A minimal, hackable world model in the style of Dreamer 4: video tokenizer and action-conditioned world model"
+requires-python = ">=3.11"
+license = "MIT"
+dependencies = [
+    "torch",
+    "torchvision",
+    "torchcodec",
+    "numpy",
+    "einops",
+    "jaxtyping",
+    "lpips",
+    "timm",
+    "wandb",
+]
+
+[dependency-groups]
+dev = ["pytest"]
+
+[tool.setuptools]
+packages = ["limbo"]
