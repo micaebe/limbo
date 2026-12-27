@@ -33,7 +33,7 @@ For the faster TAESD + per-frame head setup used above, skip `tok_train` and pas
 
 ## Notes
 
-- **Differences from Dreamer 4:** plain x-prediction flow matching (16 Euler steps, no shortcut forcing); no imagination-based RL policy training yet (`scripts/agent_train.py` has isolated agent tokens + BC/reward heads, untested); optional `--head-depth` MAR-style denoising head, REPA/iREPA (`--repa`), REG (`--reg`), and multi-view/state robot support (`--stats`).
+- **Differences from Dreamer 4:** plain x-prediction flow matching (16 Euler steps, no shortcut forcing); no imagination-based RL policy training yet (isolated agent tokens + policy/reward heads exist in `limbo/world_model.py`); optional `--head-depth` MAR-style denoising head, REPA/iREPA (`--repa`), REG (`--reg`), and multi-view/state robot support (`--stats`).
 - **Multi-GPU:** `torchrun` support is wired up via manual gradient/buffer sync in `limbo/common.py`, but has only been tested on 1 GPU so far.
 - **Checkpoints:** self-describing `.pt` files (`weights_only=True`) containing `model_args`, `config`, `step`, `model`, `ema`, and `optim`.
 
@@ -50,8 +50,8 @@ limbo/
   idm.py  metrics.py   inverse dynamics model and DINOv2 KID
   common.py  checkpoint.py  latent_eval.py
 scripts/
-  tok_train.py  wm_train.py  idm_train.py  agent_train.py
-  play.py  viewer.py  data_stats.py  taesd_decoder_ft.py
+  tok_train.py  wm_train.py  idm_train.py  play.py
+  data_stats.py  taesd_decoder_ft.py  setup_box.sh  fetch_shards.sh
 ```
 
 ## License

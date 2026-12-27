@@ -36,7 +36,7 @@ parser.add_argument("--val-data", default="", help="defaults to --data, which ma
 parser.add_argument("--seq-len", type=int, default=8, help="frames per window")
 parser.add_argument("--num-workers", type=int, default=10)
 parser.add_argument("--shuffle-buffer", type=int, default=20000)
-parser.add_argument("--loader-restart-every", type=int, default=2000, help="0 disables; see scripts/leak_probe.py")
+parser.add_argument("--loader-restart-every", type=int, default=2000, help="rebuild dataloader every n steps, 0 disables")
 # model
 parser.add_argument("--depth", type=int, default=6, help="depth layers, 64 * depth wide, depth heads")
 parser.add_argument("--patch-size", type=int, default=8)

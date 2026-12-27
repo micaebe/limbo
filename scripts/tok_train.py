@@ -38,7 +38,7 @@ parser.add_argument("--probe-steps", type=int, default=500, help="training steps
 parser.add_argument("--seq-len", type=int, default=8)
 parser.add_argument("--num-workers", type=int, default=12)
 parser.add_argument("--shuffle-buffer", type=int, default=20000)
-parser.add_argument("--loader-restart-every", type=int, default=2000, help="0 disables; see scripts/leak_probe.py")
+parser.add_argument("--loader-restart-every", type=int, default=2000, help="rebuild dataloader every n steps, 0 disables")
 # model
 parser.add_argument("--height", type=int, default=128)
 parser.add_argument("--width", type=int, default=128)

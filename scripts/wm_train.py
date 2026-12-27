@@ -45,7 +45,7 @@ parser.add_argument("--clips-per-read", type=int, default=1, help="clips cut fro
 parser.add_argument("--long-clips-per-read", type=int, default=1, help="the same for the long batches")
 parser.add_argument("--num-workers", type=int, default=10)
 parser.add_argument("--shuffle-buffer", type=int, default=20000)
-parser.add_argument("--loader-restart-every", type=int, default=2000, help="0 disables; see scripts/leak_probe.py")
+parser.add_argument("--loader-restart-every", type=int, default=2000, help="rebuild dataloader every n steps, 0 disables")
 # model
 parser.add_argument("--tokenizer", default="mae", choices=["pixel", "taesd", "taef1", "taef2", "taesana", "mae"])
 parser.add_argument("--tokenizer-ckpt", default="", help="the mae tokenizer's checkpoint, or its run dir for the newest one")
