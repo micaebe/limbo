@@ -44,71 +44,52 @@ parser.add_argument("--long-every", type=int, default=4, help="every n-th step i
 parser.add_argument("--clips-per-read", type=int, default=1, help="clips cut from each episode read, so short clips need fewer reads")
 parser.add_argument("--long-clips-per-read", type=int, default=1, help="the same for the long batches")
 parser.add_argument("--num-workers", type=int, default=10)
-parser.add_argument("--shuffle-buffer", type=int, default=20000)
 parser.add_argument("--loader-restart-every", type=int, default=2000, help="rebuild dataloader every n steps, 0 disables")
 # model
 parser.add_argument("--tokenizer", default="mae", choices=["pixel", "taesd", "taef1", "taef2", "taesana", "mae"])
 parser.add_argument("--tokenizer-ckpt", default="", help="the mae tokenizer's checkpoint, or its run dir for the newest one")
 parser.add_argument("--stats", default="", help="scripts/data_stats.py output: latent z-scoring, robot action columns and state")
 parser.add_argument("--state-weight", type=float, default=0.25, help="the state's share of the loss, with a state in --stats")
-parser.add_argument("--state-schedule", default="", help="per-clip shares of the state's noise modes, the rest independent, "
-                    "e.g. tied:0.3,given:0.1,estimate:0.1; see stream_levels")
-parser.add_argument("--view-schedule", default="", help="per-clip shares of the wrist view's noise modes, the rest "
-                    "independent, e.g. tied:0.3,cross:0.2; with several views in --stats, see stream_levels")
-parser.add_argument("--depth", type=int, default=12, help="the size dial: depth layers, 64 * depth wide, depth heads")
-parser.add_argument("--dim", type=int, default=0, help="overrides the width --depth implies, with heads of 64 channels; 0 keeps 64 * depth")
-parser.add_argument("--kv-heads", type=int, default=0, help="key/value heads shared by the query heads (GQA), 0: one per query head")
-parser.add_argument("--patch-size", type=int, default=0, help="0 picks 1 for a slot latent and 2 for a grid")
-parser.add_argument("--encode-window", type=int, default=1, help="frames per causal tokenizer pass, so latents carry motion; 1 encodes per frame")
-parser.add_argument("--slot-group", type=int, default=1, help="consecutive slots merged into one token, e.g. 2: 64x32 -> 32x64")
-parser.add_argument("--height", type=int, default=128)
-parser.add_argument("--width", type=int, default=128)
-parser.add_argument("--time-every", type=int, default=3)
+parser.add_argument("--state-schedule", default="", help="per-clip shares of state noise modes, e.g. tied:0.3,given:0.1,estimate:0.1")
+parser.add_argument("--view-schedule", default="", help="per-clip shares of wrist view noise modes, e.g. tied:0.3,cross:0.2")
+parser.add_argument("--depth", type=int, default=12, help="layers (width defaults to 64 * depth)")
+parser.add_argument("--dim", type=int, default=0, help="overrides 64 * depth (64-ch heads)")
+parser.add_argument("--kv-heads", type=int, default=0, help="GQA kv heads, 0 = MHA")
+parser.add_argument("--patch-size", type=int, default=0, help="0 picks 1 for slot latent and 2 for grid")
 parser.add_argument("--qk-norm", type=int, default=0)
 parser.add_argument("--bottleneck", type=int, default=0, help="patch bottleneck width, 0 disables")
-parser.add_argument("--input-norm", type=int, default=0, help="RMS-normalise the embedded noisy latents, so their scale does not vary with the signal level")
-parser.add_argument("--mouse-max", type=int, default=15, help="whole units per frame; larger moves share the outer class")
-parser.add_argument("--action-free", type=int, default=0, help="pretrain without actions: every frame gets the mask token")
-parser.add_argument("--head-depth", type=int, default=0, help="blocks of a flow-matching head on a clean-context backbone (MAR-style), 0 = diffusion forcing")
+parser.add_argument("--input-norm", type=int, default=0, help="RMS-normalise embedded noisy latents")
+parser.add_argument("--action-free", type=int, default=0, help="pretrain without actions (mask token on every frame)")
+parser.add_argument("--head-depth", type=int, default=0, help="MAR-style per-frame denoising head depth, 0 = diffusion forcing")
 # optimisation
 parser.add_argument("--batch-size", type=int, default=32, help="per rank")
 parser.add_argument("--steps", type=int, default=30000)
 parser.add_argument("--lr", type=float, default=4e-4)
-parser.add_argument("--weight-decay", type=float, default=1e-4)
 parser.add_argument("--warmup", type=int, default=1000)
-parser.add_argument("--lr-min", type=float, default=0.1, help="where the cosine ends, as a fraction of --lr")
-parser.add_argument("--grad-clip", type=float, default=1.0)
+parser.add_argument("--lr-min", type=float, default=0.1, help="cosine floor as a fraction of --lr")
 parser.add_argument("--ema", type=float, default=0.9992)
-parser.add_argument("--t-dist", default="uniform", choices=["uniform", "logit_normal"], help="signal level sampling")
-parser.add_argument("--ln-m", type=float, default=0.0)
-parser.add_argument("--ln-s", type=float, default=1.0)
-parser.add_argument("--t-shift", type=float, default=1.0, help="SD3's resolution shift toward noise, 1 disables; see signal_levels")
-parser.add_argument("--noise-blocks", type=float, default=0.0, help="share of clips with runs of near-blank frames, 0 disables; see noise_blocks")
-parser.add_argument("--noise-block-level", type=float, default=0.2, help="their signal-level ceiling, before --t-shift")
-parser.add_argument("--long-noise-block-max", type=int, default=8, help="blocks per long-batch clip, against 3 in the short ones")
-parser.add_argument("--long-noise-block-len", type=int, default=10, help="frames per block in long batches, against 5 in the short ones")
-parser.add_argument("--uniform-clips", type=float, default=0.0, help="share of clips with one signal level for all frames")
-parser.add_argument("--clean-prefix", type=float, default=0.0, help="share of clips whose first 1 to seq_len // 2 frames are clean")
-parser.add_argument("--clean-min", type=float, default=0.9, help="clean frames and states get signal levels in [this, 1]")
-parser.add_argument("--repa", type=float, default=0.0, help="REPA loss weight (MiniDog/REPA use 0.5), 0 disables")
-parser.add_argument("--repa-layer", type=int, default=4, help="the block whose output is aligned")
-parser.add_argument("--repa-model", default="vit_small_patch16_dinov3.lvd1689m", help="the frozen timm ViT whose patch features are the target")
-parser.add_argument("--repa-gamma", type=float, default=0.7, help="iREPA's share of the patch mean removed from the target")
-parser.add_argument("--reg", type=float, default=0.0, help="REG: weight of a generated class token (REG/SR-DiT use 0.03), 0 disables")
-parser.add_argument("--reg-model", default="vit_small_patch16_dinov3.lvd1689m", help="the frozen timm ViT whose class token REG generates")
+parser.add_argument("--t-dist", default="uniform", choices=["uniform", "logit_normal"])
+parser.add_argument("--t-shift", type=float, default=1.0, help="SD3 resolution shift toward noise, 1 disables")
+parser.add_argument("--noise-blocks", type=float, default=0.0, help="share of clips with contiguous high-noise blocks")
+parser.add_argument("--clean-prefix", type=float, default=0.0, help="share of clips with clean prefix frames")
+parser.add_argument("--repa", type=float, default=0.0, help="REPA loss weight (0 disables)")
 parser.add_argument("--head-samples", type=int, default=2, help="head model: noise draws per frame sharing one backbone pass")
-parser.add_argument("--context-min", type=float, default=0.8, help="head model: backbone inputs get signal levels in [this, 1]")
+parser.add_argument("--context-min", type=float, default=0.8, help="head model: context signal level floor")
 parser.add_argument("--compile", type=int, default=1)
 parser.add_argument("--bf16", type=int, default=1)
 # logging
 parser.add_argument("--log-every", type=int, default=10)
 parser.add_argument("--eval-every", type=int, default=1000)
 parser.add_argument("--eval-batches", type=int, default=10)
-parser.add_argument("--rollout-context", type=int, default=4, help="real frames before an eval rollout, 0 disables rollouts")
+parser.add_argument("--rollout-context", type=int, default=4, help="real frames before an eval rollout, 0 disables")
 parser.add_argument("--rollout-nfe", type=int, default=16)
-parser.add_argument("--show-rollouts", type=int, default=4, help="clips drawn to wandb at each eval (EMA weights)")
-parser.add_argument("--idm-ckpt", default="", help="an IDM checkpoint or run dir: scores the rollouts' controllability")
+parser.add_argument("--show-rollouts", type=int, default=4)
+parser.add_argument("--idm-ckpt", default="", help="IDM checkpoint or run dir to score rollout controllability")
 parser.add_argument("--save-every", type=int, default=5000)
+
+REPA_LAYER = 4
+REPA_GAMMA = 0.7
+REPA_MODEL = "vit_small_patch16_dinov3.lvd1689m"
 
 def main():
     args = parser.parse_args()
@@ -121,9 +102,9 @@ def main():
 
     dim = args.dim or 64 * args.depth
     # REPA's target lives outside the model: frozen, training only, never checkpointed
-    repa_target = FeatureTarget(args.repa_model).to(device) if args.repa else None
+    repa_target = FeatureTarget(REPA_MODEL).to(device) if args.repa else None
     assert dim % 64 == 0, f"--dim {dim} is not a whole number of 64-channel heads"
-    assert not args.head_depth or not (args.noise_blocks or args.uniform_clips or args.clean_prefix or args.repa or args.reg), \
+    assert not args.head_depth or not (args.noise_blocks or args.clean_prefix or args.repa), \
         "diffusion-forcing options with --head-depth"
     schedule = lambda spec, modes: {m: float(s) for m, s in (p.split(":") for p in spec.split(",") if p)}
     state_schedule, view_schedule = schedule(args.state_schedule, STATE_MODES), schedule(args.view_schedule, VIEW_MODES)
@@ -137,11 +118,8 @@ def main():
         tokenizer=args.tokenizer, tokenizer_ckpt=str(checkpoint.latest(args.tokenizer_ckpt)) if args.tokenizer_ckpt else "",
         dim=dim, depth=args.depth, heads=dim // 64, kv_heads=args.kv_heads or None,
         patch_size=args.patch_size or (1 if args.tokenizer == "mae" else 2),
-        height=args.height, width=args.width, time_every=args.time_every, qk_norm=bool(args.qk_norm),
-        bottleneck=args.bottleneck or None, mouse_max=args.mouse_max, slot_group=args.slot_group,
-        encode_window=args.encode_window,
-        **(dict(repa_layer=args.repa_layer, repa_grid=repa_target.grid, repa_dim=repa_target.embed_dim) if args.repa else {}),
-        **(dict(reg_model=args.reg_model) if args.reg else {}),
+        height=128, width=128, qk_norm=bool(args.qk_norm), bottleneck=args.bottleneck or None,
+        **(dict(repa_layer=REPA_LAYER, repa_grid=repa_target.grid, repa_dim=repa_target.embed_dim) if args.repa else {}),
         **(dict(head_depth=args.head_depth) if args.head_depth else {}),
         **({k: data_stats[k] for k in ("latent_mean", "latent_std") if k in data_stats}),
         **(dict(action_ranges=data_stats["actions"]) if "actions" in data_stats else {}),
@@ -152,7 +130,7 @@ def main():
     model = build_world_model(model_args).to(device)
     sync_params(model)
     params = [p for p in model.parameters() if p.requires_grad]
-    optimizer = make_optimizer(params, lr=args.lr, weight_decay=args.weight_decay)
+    optimizer = make_optimizer(params, lr=args.lr, weight_decay=1e-4)
     ema = EMA(model, args.ema)
     print0(f"world model: {sum(p.numel() for p in params) / 1e6:.1f}M params on the {args.tokenizer} tokenizer")
 
@@ -175,7 +153,7 @@ def main():
     # static shapes: short and long batches each get their own graph rather than one dynamic one
     loss_fn = torch.compile(model.loss, dynamic=False) if args.compile else model.loss
 
-    loader_args = dict(seq_len=args.seq_len, batch_size=args.batch_size, num_workers=args.num_workers, shuffle_buffer=args.shuffle_buffer,
+    loader_args = dict(seq_len=args.seq_len, batch_size=args.batch_size, num_workers=args.num_workers,
                        action_cols=list(data_stats.get("actions", {})) or None, state_cols=list(data_stats.get("state", {})) or None,
                        views=tuple(views))
     train_batches = batches(args.data, start_step=start_step, restart_every=args.loader_restart_every, seed=args.seed,
@@ -203,7 +181,7 @@ def main():
             assert len(views) == 1, "the IDM sees one view"
             idm_ckpt = checkpoint.load(args.idm_ckpt, device)
             idm_args = idm_ckpt["model_args"]
-            assert all(idm_args[k] == model_args[k] for k in ("height", "width", "mouse_max")), \
+            assert all(idm_args[k] == model_args.get(k, 15) for k in ("height", "width", "mouse_max")), \
                 "the IDM must see the same frame size and action space"
             idm = IDM(**idm_args).to(device)
             checkpoint.load_weights(idm, idm_ckpt)
@@ -224,7 +202,7 @@ def main():
     # each view on its own, as the embedder and the REPA encoder square their input; REPA's target is normalised per view
     split = lambda x: rearrange(x, "b t c h (v w) -> (v b) t c h w", v=len(views))
     embed = lambda x: embedder(split(x)).unflatten(0, (len(views), -1))
-    repa_features = lambda x: rearrange(spatial_norm(repa_target(split(x)), args.repa_gamma), "(v b) t p d -> b t (v p) d", v=len(views))
+    repa_features = lambda x: rearrange(spatial_norm(repa_target(split(x)), REPA_GAMMA), "(v b) t p d -> b t (v p) d", v=len(views))
 
     def by_view(name: str, score, *frames) -> dict[str, float]:
         return {name + s: score(*parts) for s, *parts in zip(suffixes, *(f.chunk(len(views), -1) for f in frames))}
@@ -305,17 +283,16 @@ def main():
             if args.head_depth:
                 mode_args = dict(context_min=args.context_min, head_samples=args.head_samples)
             else:
-                mode_args = dict(noise_blocks=args.noise_blocks, noise_block_level=args.noise_block_level,
-                                 **(dict(noise_block_max=args.long_noise_block_max, noise_block_len=args.long_noise_block_len) if long else {}),
-                                 uniform_clips=args.uniform_clips, clean_prefix=args.clean_prefix, clean_min=args.clean_min,
-                                 view_schedule=view_schedule, state_schedule=state_schedule,
-                                 repa_target=target, repa_weight=args.repa, reg_weight=args.reg,
+                mode_args = dict(noise_blocks=args.noise_blocks,
+                                 **(dict(noise_block_max=8, noise_block_len=10) if long else {}),
+                                 clean_prefix=args.clean_prefix, view_schedule=view_schedule, state_schedule=state_schedule,
+                                 repa_target=target, repa_weight=args.repa,
                                  **(dict(state=state, state_weight=args.state_weight) if state is not None else {}))
-            loss, _, stats = loss_fn(frames, actions, t_dist=args.t_dist, ln_m=args.ln_m, ln_s=args.ln_s, t_shift=args.t_shift, **mode_args)
+            loss, _, stats = loss_fn(frames, actions, t_dist=args.t_dist, t_shift=args.t_shift, **mode_args)
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
         sync_grads(params)
-        grad_norm = torch.nn.utils.clip_grad_norm_(params, args.grad_clip)
+        grad_norm = torch.nn.utils.clip_grad_norm_(params, 1.0)
         optimizer.step()
         ema.update(model)
         if master:
@@ -331,7 +308,7 @@ def main():
                     for i, (v, n) in enumerate(zip(bin_loss.tolist(), bin_count.tolist())) if n}
             bin_loss.zero_()
             bin_count.zero_()
-            by_t |= {f"{k}_loss": stats[k].item() for k in ("repa", "reg", "state") if k in stats}
+            by_t |= {f"{k}_loss": stats[k].item() for k in ("repa", "state") if k in stats}
             if len(views) > 1:
                 by_t |= {"frame_loss" + s: v for s, v in zip(suffixes, stats["frame_loss"].mean((0, 1)).tolist())}
             wandb.log({"loss": loss.item(), "grad_norm": grad_norm.item(), "lr": lr, "frames_per_s": frames_per_s} | by_t, step=step)

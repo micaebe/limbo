@@ -352,16 +352,6 @@ def test_noise_blocks():
     assert torch.equal(noise_blocks(torch.ones(64, 16), prob=0.0), torch.ones(64, 16))
 
 
-def test_uniform_clips():
-    """At share 1 every clip has one signal level for all frames; at 0 nothing changes."""
-    torch.manual_seed(0)
-    plain = signal_levels(64, 16, "cpu")
-    torch.manual_seed(0)
-    assert torch.equal(signal_levels(64, 16, "cpu", uniform=0.0), plain)
-    t = signal_levels(64, 16, "cpu", shift=2.0, blocks=1.0, uniform=1.0)
-    assert (t == t[:, :1]).all() and t[:, 0].std() > 0.1
-
-
 def test_clean_prefix():
     """At share 1 every clip starts with 1 to length // 2 frames clean in every stream, overriding blocks."""
     torch.manual_seed(0)
@@ -370,20 +360,6 @@ def test_clean_prefix():
     t = t[..., 0]
     clean = (t == 1.0).int().cumprod(1).sum(1)  # length of the clean run at the start
     assert clean.min() >= 1 and clean.max() <= 8 and torch.equal(ts == 1.0, t == 1.0)
-
-
-def test_slot_group(mae_ckpt):
-    """Merging slots into wider tokens is a pure reshape: the same frames decode back, and a step trains."""
-    torch.manual_seed(0)
-    tokenizer = build_tokenizer("mae", mae_ckpt)
-    flat, grouped = tiny_wm(tokenizer), tiny_wm(tokenizer, slot_group=2)
-    frames, actions = batch()
-    z = grouped.encode(frames)
-    assert z.shape[2:] == (2 * tokenizer.latent_channels, tokenizer.latent_tokens // 2, 1)
-    assert torch.equal(grouped.decode(z), flat.decode(flat.encode(frames)))
-    loss, _, _ = grouped.loss(frames, actions)
-    loss.backward()
-    assert torch.isfinite(loss)
 
 
 def test_agent_step():
@@ -507,29 +483,6 @@ def test_kid_is_unbiased():
     assert kid(x, y + 1) > 0.5
 
 
-def test_encode_windowed(mae_ckpt):
-    """Each latent equals a causal pass over its own window; early frames see the clip start."""
-    mae = build_tokenizer("mae", mae_ckpt)
-    frames = torch.rand(2, 6, 3, H, W)
-    z = mae.encode_windowed(frames, 3)
-    assert torch.allclose(z[:, :2], mae.encode(frames[:, :2]), atol=1e-5)
-    for t in range(2, 6):
-        assert torch.allclose(z[:, t], mae.encode(frames[:, t - 2 : t + 1])[:, -1], atol=1e-5)
-    assert torch.allclose(mae.encode_windowed(frames, 1), mae.encode_per_frame(frames), atol=1e-5)
-    assert torch.allclose(mae.encode_windowed(frames, 6), mae.encode(frames), atol=1e-5)
-
-
-def test_world_model_encode_window(mae_ckpt):
-    """Windowed encoding feeds training and rollouts; the latents are the tokenizer's windowed ones."""
-    mae = build_tokenizer("mae", mae_ckpt)
-    wm = tiny_wm(mae, encode_window=2)
-    frames, actions = batch()
-    assert torch.equal(wm.encode(frames), mae.encode_windowed(frames, 2).transpose(2, 3)[..., None])
-    loss, _, _ = wm.loss(frames, actions)
-    loss.backward()
-    assert rollout(wm, frames[:, :2], actions, nfe=2).shape == frames.shape
-
-
 def test_repa(mae_ckpt):
     """The REPA head trains on the hidden state; without a target the model is unchanged."""
     from limbo.losses import spatial_norm
@@ -561,25 +514,6 @@ def test_repa_grid(tmp_path):
     ckpt = checkpoint.load(checkpoint.save(str(tmp_path), 1, wm, model_args=args, config={}))
     plain = {k: v for k, v in args.items() if not k.startswith("repa")}
     checkpoint.load_weights(build_world_model(plain), ckpt)
-
-
-def test_reg(mae_ckpt, monkeypatch):
-    """REG's class token rides in extra slots: encoded, denoised, rolled out, and dropped by decode."""
-    import timm
-
-    real = timm.create_model
-    monkeypatch.setattr(timm, "create_model", lambda name, **kw: real("vit_tiny_patch16_224", **(kw | dict(pretrained=False))))
-    torch.manual_seed(0)
-    mae = build_tokenizer("mae", mae_ckpt)
-    wm = tiny_wm(mae, reg_model="tiny")
-    frames, actions = batch()
-    z = wm.encode(frames)
-    assert z.shape[3] == mae.latent_tokens + 192 // mae.latent_channels
-    assert torch.equal(wm.decode(z), tiny_wm(mae).decode(tiny_wm(mae).encode(frames)))
-    loss, _, stats = wm.loss(frames, actions)
-    loss.backward()
-    assert torch.isfinite(stats["reg"]) and wm.reg_in.weight.grad is not None
-    assert rollout(wm, frames[:, :2], actions, nfe=2).shape == frames.shape
 
 
 def test_head_world_model(mae_ckpt):

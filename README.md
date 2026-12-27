@@ -33,7 +33,7 @@ For the faster TAESD + per-frame head setup used above, skip `tok_train` and pas
 
 ## Notes
 
-- **Differences from Dreamer 4:** plain x-prediction flow matching (16 Euler steps, no shortcut forcing); no imagination-based RL policy training yet (isolated agent tokens + policy/reward heads exist in `limbo/world_model.py`); optional `--head-depth` MAR-style denoising head, REPA/iREPA (`--repa`), REG (`--reg`), and multi-view/state robot support (`--stats`).
+- **Differences from Dreamer 4:** plain x-prediction flow matching (16 Euler steps, no shortcut forcing); no imagination-based RL policy training yet (isolated agent tokens + policy/reward heads exist in `limbo/world_model.py`); optional `--head-depth` MAR-style denoising head, REPA/iREPA (`--repa`), and multi-view/state robot support (`--stats`).
 - **Multi-GPU:** `torchrun` support is wired up via manual gradient/buffer sync in `limbo/common.py`, but has only been tested on 1 GPU so far.
 - **Checkpoints:** self-describing `.pt` files (`weights_only=True`) containing `model_args`, `config`, `step`, `model`, `ema`, and `optim`.
 

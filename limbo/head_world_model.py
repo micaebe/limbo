@@ -14,9 +14,9 @@ class HeadWorldModel(WorldModel):
 
     def __init__(self, tokenizer, *, head_depth: int = 4, **kwargs):
         super().__init__(tokenizer, **kwargs)
-        assert self.feat_target is None and not self.repa_layer and not self.num_agent_tokens and not self.state_names, \
-            "the head model has no REG, REPA, agent or state tokens"
-        dim, channels = self.dim, self.tokenizer.latent_channels * self.slot_group
+        assert not self.repa_layer and not self.num_agent_tokens and not self.state_names, \
+            "the head model has no REPA, agent or state tokens"
+        dim, channels = self.dim, self.tokenizer.latent_channels
         self.head_in = Patchify(dim, channels, self.patch_size, kwargs.get("bottleneck"), kwargs.get("input_norm", False))
         self.head_cond = nn.Sequential(nn.RMSNorm(dim), nn.Linear(dim, dim))
         self.head_time = TimestepEncoder(dim)

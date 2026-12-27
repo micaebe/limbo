@@ -10,7 +10,7 @@ from einops import rearrange
 from jaxtyping import Float, Int
 from torch import Tensor
 
-from limbo.losses import FeatureHead, FeatureTarget, GridFeatureHead, cosine_loss
+from limbo.losses import FeatureHead, GridFeatureHead, cosine_loss
 from limbo.nn import Block, Patchify, TimestepEncoder, Unpatchify, rope_1d, rope_2d, rope_neutral, rope_slots
 from limbo.tokenizer import Tokenizer, build_tokenizer
 
@@ -31,9 +31,8 @@ def noise_blocks(t: Tensor, prob: float, level: float = 0.2, max_blocks: int = 3
 
 
 def signal_levels(b: int, length: int, device, t_dist: str = "uniform", ln_m: float = 0.0, ln_s: float = 1.0,
-                  shift: float = 1.0, blocks: float = 0.0, block_level: float = 0.2, block_max: int = 3, block_len: int = 5,
-                  uniform: float = 0.0) -> Tensor:
-    """Per-frame signal levels in [0, 1] (0=noise, 1=clean), with optional SD3 shift, noise blocks, and uniform clips."""
+                  shift: float = 1.0, blocks: float = 0.0, block_level: float = 0.2, block_max: int = 3, block_len: int = 5) -> Tensor:
+    """Per-frame signal levels in [0, 1] (0=noise, 1=clean), with optional SD3 shift and noise blocks."""
     def draw(n):
         if t_dist == "logit_normal":
             return torch.sigmoid(torch.randn(b, n, device=device) * ln_s + ln_m)
@@ -42,8 +41,6 @@ def signal_levels(b: int, length: int, device, t_dist: str = "uniform", ln_m: fl
     t = draw(length)
     if blocks:
         t = noise_blocks(t, blocks, block_level, block_max, block_len)
-    if uniform:
-        t = torch.where(torch.rand(b, 1, device=device) < uniform, draw(1).expand(b, length), t)
     return t / (shift - (shift - 1) * t)
 
 
@@ -173,7 +170,7 @@ class Agent(nn.Module):
 
 
 class WorldModel(nn.Module):
-    """Space/time transformer over `[latent | reg | action | time | state | registers | agent]` per frame."""
+    """Space/time transformer over `[latent | action | time | state | registers | agent]` per frame."""
 
     def __init__(
         self,
@@ -193,19 +190,16 @@ class WorldModel(nn.Module):
         qk_norm: bool = False,
         bottleneck: int | None = None,
         mouse_max: int = 15,
-        slot_group: int = 1,
-        encode_window: int = 1,
         repa_layer: int = 0,
         repa_grid: tuple[int, int] = (16, 16),
         repa_dim: int = 384,
-        reg_model: str = "",
         num_agent_tokens: int = 0,
         num_tasks: int = 1,
-        latent_mean: list[float] | None = None,  # per latent channel, from scripts/latent_stats.py
+        latent_mean: list[float] | None = None,
         latent_std: list[float] | None = None,
         input_norm: bool = False,
-        action_ranges: dict[str, list[int] | dict] | None = None,  # columns other than Minecraft's, see ActionSpace
-        state_columns: dict[str, list[float]] | None = None,  # name -> [mean, std, symlog scale or 0]
+        action_ranges: dict[str, list[int] | dict] | None = None,
+        state_columns: dict[str, list[float]] | None = None,
         views: int = 1,
     ):
         super().__init__()
@@ -214,21 +208,13 @@ class WorldModel(nn.Module):
         self.slot_latent = tokenizer.latent_layout in ("set", "seq")
         self.views = views
         assert views == 1 or not self.slot_latent, "several views need a grid latent"
-        self.slot_group = slot_group
-        self.encode_window = encode_window
-        assert encode_window == 1 or hasattr(tokenizer, "encode_windowed"), "encode_window needs the causal mae tokenizer"
-        channels = tokenizer.latent_channels * slot_group
+        channels = tokenizer.latent_channels
         if self.slot_latent:
             assert patch_size == 1, f"a slot latent cannot be patched, got patch_size={patch_size}"
-            assert tokenizer.latent_tokens % slot_group == 0, f"{tokenizer.latent_tokens} slots in groups of {slot_group}"
-        else:
-            assert slot_group == 1, "slot_group needs a slot latent"
-        num_tokens = tokenizer.latent_tokens // slot_group if self.slot_latent else None
-        # a grid latent is z-scored per channel, so every channel has the same signal-to-noise ratio at a given level
+        num_tokens = tokenizer.latent_tokens if self.slot_latent else None
         assert latent_mean is None or not self.slot_latent, "latent stats are for a grid latent"
-        c = tokenizer.latent_channels
-        self.register_buffer("latent_mean", torch.tensor(latent_mean or [0.0] * c).view(c, 1, 1), persistent=False)
-        self.register_buffer("latent_std", torch.tensor(latent_std or [1.0] * c).view(c, 1, 1), persistent=False)
+        self.register_buffer("latent_mean", torch.tensor(latent_mean or [0.0] * channels).view(channels, 1, 1), persistent=False)
+        self.register_buffer("latent_std", torch.tensor(latent_std or [1.0] * channels).view(channels, 1, 1), persistent=False)
 
         self.patch_embed = Patchify(dim, channels, patch_size, bottleneck, input_norm)
         self.slot_embed = nn.Parameter(torch.randn(num_tokens, dim) * 0.02) if self.slot_latent else None
@@ -254,14 +240,6 @@ class WorldModel(nn.Module):
             ]
         )
         self.head = Unpatchify(dim, channels, patch_size)
-        self.feat_target = None
-        if reg_model:
-            assert self.slot_latent, "REG packs its token into slots"
-            self.feat_target = FeatureTarget(reg_model)
-            assert self.feat_target.embed_dim % channels == 0, f"a {self.feat_target.embed_dim}-d class token in {channels}-channel slots"
-            self.reg_slots = self.feat_target.embed_dim // channels
-            self.reg_in = nn.Linear(self.feat_target.embed_dim, dim)
-            self.reg_out = Unpatchify(dim, self.feat_target.embed_dim, 1)
         self.repa_layer = repa_layer
         assert repa_layer <= depth, f"REPA aligns block {repa_layer} of {depth}"
         self.repa_head = None
@@ -281,7 +259,7 @@ class WorldModel(nn.Module):
             gh = height // (tokenizer.resolution_reduction * patch_size)
             gw = width // (tokenizer.resolution_reduction * patch_size)
             sin_g, cos_g = rope_2d(head_dim, gh, gw, base=1000.0)
-        sin_x, cos_x = rope_neutral(1 + views + bool(reg_model) + bool(self.state_names) + num_registers + num_agent_tokens, head_dim)
+        sin_x, cos_x = rope_neutral(1 + views + bool(self.state_names) + num_registers + num_agent_tokens, head_dim)
         for name, value in dict(sin_t=sin_t, cos_t=cos_t, sin_x=sin_x, cos_x=cos_x,
                                 sin_g=sin_g.view(gh, gw, -1).repeat(1, views, 1), cos_g=cos_g.view(gh, gw, -1).repeat(1, views, 1)).items():
             self.register_buffer(name, value, persistent=False)
@@ -294,25 +272,16 @@ class WorldModel(nn.Module):
     @torch.no_grad()
     def encode(self, frames: Float[Tensor, "b t c h w"]) -> Float[Tensor, "b t d h w"]:
         views = rearrange(frames, "b t c h (v w) -> (v b) t c h w", v=self.views)
-        if self.encode_window > 1:
-            z = self.tokenizer.encode_windowed(views, self.encode_window)
-        else:
-            # a tokenizer with temporal layers encodes frame by frame, so a latent depends on its frame alone
-            z = getattr(self.tokenizer, "encode_per_frame", self.tokenizer.encode)(views)
+        # a tokenizer with temporal layers encodes frame by frame, so a latent depends on its frame alone
+        z = getattr(self.tokenizer, "encode_per_frame", self.tokenizer.encode)(views)
         if not self.slot_latent:
             return rearrange((z - self.latent_mean) / self.latent_std, "(v b) t d h w -> b t d h (v w)", v=self.views)
-        z = rearrange(z, "b t (n g) d -> b t (g d) n 1", g=self.slot_group)
-        if self.feat_target is not None:
-            cls = F.rms_norm(self.feat_target(frames, cls=True).float(), (self.feat_target.embed_dim,)).to(z.dtype)
-            z = torch.cat([z, rearrange(cls, "b t 1 (s d) -> b t d s 1", s=self.reg_slots)], dim=3)
-        return z
+        return rearrange(z, "b t n d -> b t d n 1")
 
     @torch.no_grad()
     def decode(self, latents: Float[Tensor, "b t d h w"]) -> Float[Tensor, "b t c h w"]:
-        if self.feat_target is not None:
-            latents = latents[:, :, :, : -self.reg_slots]
         if self.slot_latent:
-            latents = rearrange(latents, "b t (g d) n 1 -> b t (n g) d", g=self.slot_group)
+            latents = rearrange(latents, "b t d n 1 -> b t n d")
         else:
             latents = rearrange(latents * self.latent_std + self.latent_mean, "b t d h (v w) -> (v b) t d h w", v=self.views)
         frames = getattr(self.tokenizer, "decode_per_frame", self.tokenizer.decode)(latents)
@@ -332,9 +301,6 @@ class WorldModel(nn.Module):
         """Returns (pred_latent, pred_state, agent_out, kv_cache[, repa_features])."""
         assert (agent_tokens is not None) == bool(self.num_agent_tokens), "agent tokens must match num_agent_tokens"
         assert (state_tokens is not None) == bool(self.state_names), "state tokens must match state_columns"
-        reg = self.feat_target is not None
-        if reg:
-            x, cls = x[:, :, :, : -self.reg_slots], x[:, :, :, -self.reg_slots :]
         b, length, _, h, w = x.shape
         hp, wp = h // self.patch_size, w // self.patch_size
 
@@ -345,18 +311,14 @@ class WorldModel(nn.Module):
             latent = latent + self.view_embed.repeat_interleave(wp // self.views, 0).repeat(hp, 1)
         t = t if t.ndim == 3 else t[..., None].expand(-1, -1, self.views)
         time = self.time_embed(t.flatten(1)).view(b, length, self.views, -1)
-        reg_token = [self.reg_in(rearrange(cls, "b t d s 1 -> b t 1 (s d)"))] if reg else []
         state = [state_tokens] if state_tokens is not None else []
-        tokens = [latent, *reg_token, action_tokens, time, *state, self.registers.expand(b, length, -1, -1)]
+        tokens = [latent, action_tokens, time, *state, self.registers.expand(b, length, -1, -1)]
         x = torch.cat(tokens + ([agent_tokens] if agent_tokens is not None else []), dim=2)
         x, new_cache, features = self.backbone(x, hp, wp, kv_cache, repa)
 
         agent = x[:, :, -self.num_agent_tokens :] if self.num_agent_tokens else None
         pred = self.head(x[:, :, : hp * wp], hp=hp, wp=wp)
-        if reg:
-            cls = rearrange(self.reg_out(x[:, :, hp * wp : hp * wp + 1], hp=1, wp=1), "b t (s d) 1 1 -> b t d s 1", s=self.reg_slots)
-            pred = torch.cat([pred, cls], dim=3)
-        state_pred = self.state_out(x[:, :, hp * wp + reg + 1 + self.views]) if state else None
+        state_pred = self.state_out(x[:, :, hp * wp + 1 + self.views]) if state else None
         out = pred, state_pred, agent, new_cache
         return (*out, features) if repa else out
 
@@ -431,21 +393,17 @@ class WorldModel(nn.Module):
         noise_block_level: float = 0.2,
         noise_block_max: int = 3,
         noise_block_len: int = 5,
-        uniform_clips: float = 0.0,
         clean_prefix: float = 0.0,
         clean_min: float = 0.9,
         agent_tokens: Float[Tensor, "b t k d"] | None = None,
-        repa_target: Float[Tensor, "b t p d"] | None = None,  # the clean frames' encoder features, normalised
+        repa_target: Float[Tensor, "b t p d"] | None = None,
         repa_weight: float = 0.5,
-        reg_weight: float = 0.03,  # the class token's share of the loss, as REG and SR-DiT
     ) -> tuple[Tensor, Tensor | None, dict[str, Tensor]]:
-        """Diffusion-forcing x-prediction flow matching with weight 0.9t + 0.1 and optional REPA/REG/state terms."""
+        """Diffusion-forcing x-prediction flow matching with weight 0.9t + 0.1 and optional REPA/state terms."""
         x1 = self.encode(frames)
         b, length = x1.shape[:2]
         frame_levels = lambda: signal_levels(b, length, x1.device, t_dist, ln_m, ln_s, t_shift, noise_blocks,
-                                             noise_block_level, noise_block_max, noise_block_len, uniform_clips)
-        # the state's own draw has no shift, which is about latents. Its modes apply without a state too, so a run
-        # without one samples its frames exactly as a run with one
+                                             noise_block_level, noise_block_max, noise_block_len)
         t, ts = stream_levels(frame_levels(), signal_levels(b, length, x1.device, t_dist, ln_m, ln_s),
                               state_schedule or {}, clean_min, clean_prefix,
                               frame_levels() if self.views > 1 else None, view_schedule)
@@ -458,15 +416,11 @@ class WorldModel(nn.Module):
         pred, state_pred, agent, _, *features = self(xt, action_tokens=self.action_embed(actions), t=t,
                                                      state_tokens=state_tokens, agent_tokens=agent_tokens, repa=repa)
         err = (pred.float() - x1.float()).pow(2)
-        stats = {}
-        if self.feat_target is not None:
-            err, cls_err = err[:, :, :, : -self.reg_slots], err[:, :, :, -self.reg_slots :].mean(dim=(2, 3, 4))
-            stats["reg"] = cls_err.mean().detach()
         loss = rearrange(err, "b t d h (v w) -> b t v (d h w)", v=self.views).mean(-1)
-        total = ((loss + reg_weight * cls_err[..., None] if self.feat_target is not None else loss) * (0.9 * t + 0.1)).mean()
-        stats |= {"t": t.detach(), "frame_loss": loss.detach()}
+        total = (loss * (0.9 * t + 0.1)).mean()
+        stats = {"t": t.detach(), "frame_loss": loss.detach()}
         if repa:
-            stats["repa"] = cosine_loss(features[0], repa_target)   # REPA's: each patch's direction, not its size
+            stats["repa"] = cosine_loss(features[0], repa_target)
             total = total + repa_weight * stats["repa"]
         if self.state_names and state is not None:
             state_err = ((state_pred.float() - s).pow(2) * valid).sum(-1) / valid.sum(-1).clamp(min=1)

@@ -239,17 +239,6 @@ class MAETokenizer(Tokenizer):
         z = torch.cat([self.encode(chunk) for chunk in flat.split(self._chunk())])
         return rearrange(z, "(b t) 1 n z -> b t n z", b=frames.shape[0])
 
-    def encode_windowed(self, frames: Float[Tensor, "b t c h w"], window: int) -> Float[Tensor, "b t n z"]:
-        """Encode each frame causally over its last `window` frames."""
-        if window == 1:
-            return self.encode_per_frame(frames)
-        if window >= frames.shape[1]:
-            return self.encode(frames)
-        head = self.encode(frames[:, : window - 1])
-        windows = rearrange(frames.unfold(1, window, 1), "b n c h w k -> (b n) k c h w")
-        tail = torch.cat([self.encode(chunk)[:, -1] for chunk in windows.split(self._chunk())])
-        return torch.cat([head, rearrange(tail, "(b n) s z -> b n s z", b=frames.shape[0])], 1)
-
     def decode_per_frame(self, latents: Float[Tensor, "b t n z"]) -> Float[Tensor, "b t c h w"]:
         flat = rearrange(latents, "b t n z -> (b t) 1 n z")
         x = torch.cat([self.decode(chunk) for chunk in flat.split(self._chunk())])
